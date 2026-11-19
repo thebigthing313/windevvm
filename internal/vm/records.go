@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"windevvm/internal/config"
 	"windevvm/internal/daemon"
 	"windevvm/internal/sshkeys"
 )
@@ -54,6 +55,9 @@ type Record struct {
 	Cloned bool `json:"cloned,omitempty"`
 	// Ports are localhost ports the daemon forwards into the VM while it runs.
 	Ports []daemon.Forward `json:"ports,omitempty"`
+	// PortsMode overrides the project's and global ports mode (windevvm
+	// ports auto|manual); empty means inherit.
+	PortsMode config.PortsMode `json:"ports_mode,omitempty"`
 }
 
 // WorkDir is where the project lives inside the VM.

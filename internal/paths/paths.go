@@ -30,3 +30,10 @@ func PolicyPath() string { return filepath.Join(DataDir(), "policy") }
 
 // DaemonDir holds the daemon's state, lock and logs.
 func DaemonDir() string { return filepath.Join(DataDir(), "daemon") }
+
+// GlobalSecretsPath lists the secrets every VM uses (secret use --global).
+func GlobalSecretsPath() string { return filepath.Join(DataDir(), "global-secrets.json") }
+
+// AgentsDir holds coding agent settings imported from the host, one folder
+// per agent.
+func AgentsDir() string { return filepath.Join(DataDir(), "agents") }

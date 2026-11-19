@@ -39,6 +39,9 @@ type Manager struct {
 	SSHExe string
 	// Daemon, if set, is told whenever a VM's network configuration changes.
 	Daemon Notifier
+	// AgentsDir holds coding agent settings imported from the host, pushed
+	// into VMs on every up. Empty skips all coding agent setup.
+	AgentsDir string
 }
 
 // Notifier tells the daemon to reload, reporting an error if it can't serve
@@ -172,6 +175,8 @@ func (m *Manager) Up(ctx context.Context, project string) (*Record, error) {
 	if err := m.notify(ctx, rec.Name); err != nil {
 		return nil, err
 	}
+	// After Configure, so the placeholders the agents use are in place.
+	m.setupAgents(rec)
 	// Only VMs created by this version copy the project in; older VMs may
 	// already hold the user's work in that folder.
 	if rec.NeedsCopy {

@@ -228,15 +228,18 @@ func Assemble(in Inputs) (*policy.Policy, error) {
 	return p, nil
 }
 
-// SecretsInUse merges the project file's [secrets] use with the secrets
-// enabled with `windevvm secret use`, sorted and without duplicates.
-func SecretsInUse(project, vm []string) []string {
+// SecretsInUse merges lists of secret names (the project file's [secrets]
+// use, the VM's `windevvm secret use`, the global list), sorted and without
+// duplicates.
+func SecretsInUse(lists ...[]string) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, n := range append(append([]string(nil), project...), vm...) {
-		if n = strings.TrimSpace(n); n != "" && !seen[n] {
-			seen[n] = true
-			out = append(out, n)
+	for _, list := range lists {
+		for _, n := range list {
+			if n = strings.TrimSpace(n); n != "" && !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
 		}
 	}
 	sort.Strings(out)

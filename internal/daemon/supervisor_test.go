@@ -15,7 +15,8 @@ import (
 type fakeHost struct {
 	mu      sync.Mutex
 	states  map[string]VMState
-	conns   map[string]int
+	conns   map[string]int // count by VM IP
+	extra   []Conn
 	stopped []string
 }
 
@@ -29,12 +30,16 @@ func (h *fakeHost) States(context.Context) (map[string]VMState, error) {
 	return out, nil
 }
 
-func (h *fakeHost) Connections(context.Context) (map[string]int, error) {
+func (h *fakeHost) Connections(context.Context) ([]Conn, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	out := map[string]int{}
-	for k, v := range h.conns {
-		out[k] = v
+	out := append([]Conn(nil), h.extra...)
+	port := 40000
+	for ip, n := range h.conns {
+		for i := 0; i < n; i++ {
+			port++
+			out = append(out, Conn{RemoteIP: ip, LocalPort: port})
+		}
 	}
 	return out, nil
 }
@@ -174,7 +179,7 @@ func TestForwards(t *testing.T) {
 	if got != "echo hi\n" {
 		t.Fatalf("got %q", got)
 	}
-	if fw := s.Status().VMs[0].Forwards; len(fw) != 1 || fw[0] != "localhost:"+strconv.Itoa(hostPort)+" -> "+strconv.Itoa(guestPort) {
+	if fw := s.Status().VMs[0].Forwards; len(fw) != 1 || fw[0].String() != "localhost:"+strconv.Itoa(hostPort)+" -> "+strconv.Itoa(guestPort)+" (manual)" {
 		t.Fatalf("status forwards = %v", fw)
 	}
 

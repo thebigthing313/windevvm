@@ -100,8 +100,8 @@ func TestResolveTier(t *testing.T) {
 }
 
 func TestSecretsInUse(t *testing.T) {
-	got := SecretsInUse([]string{"B", "A"}, []string{"A", "C", ""})
-	if strings.Join(got, ",") != "A,B,C" {
+	got := SecretsInUse([]string{"B", "A"}, []string{"A", "C", ""}, []string{"D", "B"})
+	if strings.Join(got, ",") != "A,B,C,D" {
 		t.Fatal(got)
 	}
 }
@@ -155,6 +155,8 @@ func TestGuestScript(t *testing.T) {
 		`NODE_EXTRA_CA_CERTS="/usr/local/share/ca-certificates/windevvm.crt"`,
 		`SSL_CERT_FILE="/etc/ssl/certs/ca-certificates.crt"`,
 		`REQUESTS_CA_BUNDLE="/etc/ssl/certs/ca-certificates.crt"`,
+		`DISABLE_AUTOUPDATER="1"`,
+		`export DISABLE_AUTOUPDATER="1"`,
 		`GITHUB_TOKEN="` + ph + `"`,
 		`export GITHUB_TOKEN="` + ph + `"`,
 		`Acquire::https::Proxy "http://10.77.0.1:18010/";`,

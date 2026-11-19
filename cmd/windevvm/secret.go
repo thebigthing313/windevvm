@@ -24,6 +24,10 @@ func store() *secrets.Store {
 	return &secrets.Store{Dir: paths.SecretsDir(), P: protect.Default()}
 }
 
+func globalUse() *secrets.GlobalUse {
+	return &secrets.GlobalUse{Path: paths.GlobalSecretsPath()}
+}
+
 // splitName lets the positional NAME come before or after the flags.
 func splitName(args []string) (string, []string) {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -66,9 +70,24 @@ func cmdSecret(args []string) error {
 		} else if len(users) > 0 && !force {
 			return fmt.Errorf("%s is in use by %s; those VMs would lose all network access until it is set again or no longer used (windevvm secret unuse, or [secrets] use in .windevvm.toml). Use -f to remove it anyway", name, strings.Join(users, ", "))
 		}
+		global, err := globalUse().Has(name)
+		if err != nil {
+			return err
+		}
+		if global && !force {
+			return fmt.Errorf("every VM uses %s (windevvm secret use --global); removing it would cut every VM off the network until it is set again. Run windevvm secret unuse %s --global first, or use -f to remove it from both", name, name)
+		}
 		args = []string{"rm", name}
 		if err := store().Remove(args[1]); err != nil {
 			return err
+		}
+		// Unlike a VM's own list, the global list is windevvm's to edit, and
+		// leaving the name there would break every VM, so -f cleans it up.
+		if global {
+			if _, err := globalUse().Set(false, name); err != nil {
+				return err
+			}
+			fmt.Printf("Removed %s from global use.\n", name)
 		}
 		reloadDaemonIfRunning()
 		fmt.Printf("Removed secret %s.\n", args[1])
@@ -186,11 +205,19 @@ func secretList() error {
 	if err != nil {
 		return err
 	}
-	if len(list) == 0 {
+	global, err := globalUse().Names()
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 && len(global) == 0 {
 		fmt.Println("No secrets yet. Add one with: windevvm secret set NAME --preset github")
 		return nil
 	}
 	for _, s := range list {
+		mark := ""
+		if slices.Contains(global, s.Name) {
+			mark = "   (every VM)"
+		}
 		in := "header"
 		if len(s.In) > 0 {
 			var parts []string
@@ -199,14 +226,80 @@ func secretList() error {
 			}
 			in = strings.Join(parts, ",")
 		}
-		fmt.Printf("%-24s hosts: %s   in: %s\n", s.Name, strings.Join(s.Hosts, ", "), in)
+		fmt.Printf("%-24s hosts: %s   in: %s%s\n", s.Name, strings.Join(s.Hosts, ", "), in, mark)
+	}
+	if len(global) > 0 {
+		fmt.Printf("\nUsed by every VM (secret use --global): %s\n", strings.Join(global, ", "))
+	} else {
+		fmt.Println("\nNo secrets are used by every VM (add one with: windevvm secret use NAME --global).")
+	}
+	return nil
+}
+
+// secretUseGlobal adds secrets to (or removes them from) the list every VM
+// uses, then brings every VM in line.
+func secretUseGlobal(names []string, use bool) error {
+	if use {
+		for _, name := range names {
+			if _, err := store().Meta(name); err != nil {
+				return err
+			}
+		}
+	}
+	changed, err := globalUse().Set(use, names...)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		if use {
+			fmt.Printf("Every VM already uses %s.\n", strings.Join(names, ", "))
+		} else {
+			fmt.Printf("%s isn't used by every VM; nothing to do. A VM's own use is removed with: windevvm secret unuse NAME\n", strings.Join(names, ", "))
+		}
+		return nil
+	}
+	if use {
+		fmt.Printf("Every VM now gets a placeholder for %s; the proxy swaps in the real value for its hosts.\n", strings.Join(names, ", "))
+	} else {
+		fmt.Printf("VMs no longer get %s from global use (a VM's own use or .windevvm.toml still applies).\n", strings.Join(names, ", "))
+	}
+	return applyNetworkAll()
+}
+
+// applyNetworkAll pushes the current network configuration into every
+// running VM and has the daemon reload. A VM that can't be updated is a
+// warning: the change is saved and its next windevvm up applies it.
+func applyNetworkAll() error {
+	m, err := newManager()
+	if err != nil {
+		return err
+	}
+	recs, err := m.Store.All()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signalContext()
+	defer cancel()
+	var updated []string
+	for _, rec := range recs {
+		running, err := m.ApplyNetwork(ctx, rec)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "windevvm: warning: %s: %v (its next windevvm up applies the change)\n", rec.Name, err)
+			continue
+		}
+		if running {
+			updated = append(updated, rec.Name)
+		}
+	}
+	if len(updated) > 0 {
+		fmt.Printf("Updated running VMs: %s. Open a new shell in them to pick up the change.\n", strings.Join(updated, ", "))
 	}
 	return nil
 }
 
 // secretUse exposes secrets to (or hides them from) this project's VM.
 func secretUse(args []string, use bool) error {
-	args, vmName, _, err := networkFlags(args)
+	args, vmName, global, err := networkFlags(args)
 	if err != nil {
 		return err
 	}
@@ -215,7 +308,13 @@ func secretUse(args []string, use bool) error {
 		verb = "unuse"
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: windevvm secret %s NAME... [--vm NAME]", verb)
+		return fmt.Errorf("usage: windevvm secret %s NAME... [--vm NAME | --global]", verb)
+	}
+	if global {
+		if vmName != "" {
+			return errors.New("--global and --vm don't go together")
+		}
+		return secretUseGlobal(args, use)
 	}
 	m, err := newManager()
 	if err != nil {
@@ -270,6 +369,11 @@ func secretUse(args []string, use bool) error {
 		}
 	} else {
 		fmt.Printf("%s no longer has %s.\n", rec.Name, strings.Join(args, ", "))
+		for _, name := range args {
+			if g, _ := globalUse().Has(name); g {
+				fmt.Printf("Note: every VM still gets %s through global use (windevvm secret unuse %s --global).\n", name, name)
+			}
+		}
 	}
 	if running {
 		fmt.Println("Open a new shell in the VM to pick up the change.")

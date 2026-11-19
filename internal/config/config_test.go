@@ -121,3 +121,16 @@ func TestIdleTimeout(t *testing.T) {
 		t.Fatal("idle stop should default on")
 	}
 }
+
+func TestPortsMode(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, ProjectFile), []byte("ports = \"Manual\"\n"), 0o644)
+	p, err := LoadProject(dir)
+	if err != nil || p.Ports != PortsManual {
+		t.Fatal(p.Ports, err)
+	}
+	os.WriteFile(filepath.Join(dir, ProjectFile), []byte("ports = \"all\"\n"), 0o644)
+	if _, err := LoadProject(dir); err == nil {
+		t.Fatal("bad ports mode accepted")
+	}
+}

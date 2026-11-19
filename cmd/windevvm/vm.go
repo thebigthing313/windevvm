@@ -40,6 +40,7 @@ func newManager() (*vm.Manager, error) {
 		SSHExe:      sshPath(),
 		SSH:         &sshkeys.Dir{Path: filepath.Join(paths.DataDir(), "ssh")},
 		Out:         os.Stdout,
+		AgentsDir:   paths.AgentsDir(),
 		TotalMemory: hostinfo.TotalMemory(),
 		LogicalCPUs: hostinfo.LogicalCPUs(),
 	}, nil

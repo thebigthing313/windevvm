@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"syscall"
@@ -33,3 +34,6 @@ func Detach(cmd *exec.Cmd) {
 		HideWindow:    true,
 	}
 }
+
+// addrInUse reports whether a listen failed because the address is taken.
+func addrInUse(err error) bool { return errors.Is(err, windows.WSAEADDRINUSE) }

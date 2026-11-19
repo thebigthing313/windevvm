@@ -254,20 +254,22 @@ ConvertTo-Json -InputObject $r -Compress
 	return out, err
 }
 
-// Connections counts the established TCP connections on the host address
-// localIP (the windevvm switch), by remote address: SSH sessions, VS Code,
-// port forwards and browsing from the host, and the VMs' own connections to
-// their proxies. A VM with none is doing nothing over the network.
-func (c *Client) Connections(ctx context.Context, localIP string) (map[string]int, error) {
-	var addrs []string
+// TCPConn is an established TCP connection on the host.
+type TCPConn struct {
+	RemoteAddress string
+	LocalPort     int
+}
+
+// Connections lists the established TCP connections on the host address
+// localIP (the windevvm switch): SSH sessions, VS Code, port forwards and
+// browsing from the host, and the VMs' own connections to their proxies. A
+// VM with none is doing nothing over the network.
+func (c *Client) Connections(ctx context.Context, localIP string) ([]TCPConn, error) {
+	var out []TCPConn
 	err := c.R.Run(ctx, `
-$r = @(Get-NetTCPConnection -State Established -LocalAddress $a.IP -ErrorAction SilentlyContinue | ForEach-Object { $_.RemoteAddress })
+$r = @(Get-NetTCPConnection -State Established -LocalAddress $a.IP -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ RemoteAddress = $_.RemoteAddress; LocalPort = [int]$_.LocalPort } })
 ConvertTo-Json -InputObject $r -Compress
-`, map[string]string{"IP": localIP}, &addrs)
-	out := map[string]int{}
-	for _, a := range addrs {
-		out[a]++
-	}
+`, map[string]string{"IP": localIP}, &out)
 	return out, err
 }
 

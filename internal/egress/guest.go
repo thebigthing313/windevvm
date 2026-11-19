@@ -41,6 +41,11 @@ func (g Guest) env() (base, placeholders [][2]string, err error) {
 		{"NODE_EXTRA_CA_CERTS", GuestCACert},
 		{"SSL_CERT_FILE", GuestCABundle},
 		{"REQUESTS_CA_BUNDLE", GuestCABundle},
+		// Claude Code updates itself in the background; in a VM that only
+		// reaches the internet through the proxy, and whose base image pins
+		// the version, that is wasted traffic and a moving target. Codex has
+		// no equivalent environment variable (only a config.toml key).
+		{"DISABLE_AUTOUPDATER", "1"},
 	}
 	reserved := map[string]bool{"PATH": true, "HOME": true, "USER": true, "SHELL": true, "MISE_DATA_DIR": true, "MISE_CACHE_DIR": true}
 	for _, kv := range base {

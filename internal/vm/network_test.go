@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"windevvm/internal/config"
 	"windevvm/internal/protect"
 	"windevvm/internal/secrets"
 )
@@ -119,5 +120,50 @@ func TestNetSecrets(t *testing.T) {
 	_, errs, _ = n.Targets()
 	if errs[rec.Name] == nil {
 		t.Fatal("expected an error for the missing secret")
+	}
+}
+
+func TestPortsModePrecedence(t *testing.T) {
+	n, rec := testNet(t)
+	check := func(want config.PortsMode, from string) {
+		t.Helper()
+		got, src, err := n.PortsMode(rec)
+		if err != nil || got != want || !strings.Contains(src, from) {
+			t.Fatalf("mode = %s from %q (%v), want %s from %s", got, src, err, want, from)
+		}
+		targets, _, err := n.Targets()
+		if err != nil || len(targets) != 1 || targets[0].AutoPorts != (want == config.PortsAuto) {
+			t.Fatalf("targets = %+v, %v", targets, err)
+		}
+	}
+	check(config.PortsAuto, "default")
+	n.GlobalPorts = config.PortsManual
+	check(config.PortsManual, "config.toml")
+	os.WriteFile(filepath.Join(rec.Project, config.ProjectFile), []byte("ports = \"auto\"\n"), 0o644)
+	check(config.PortsAuto, config.ProjectFile)
+	rec.PortsMode = config.PortsManual
+	if err := n.Store.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	check(config.PortsManual, "this VM")
+}
+
+func TestNetGlobalSecrets(t *testing.T) {
+	n, rec := testNet(t)
+	n.GlobalSecrets = &secrets.GlobalUse{Path: filepath.Join(t.TempDir(), "global-secrets.json")}
+	n.GlobalSecrets.Set(true, "OPENAI_API_KEY")
+	if _, err := n.Setup(rec); err == nil || !strings.Contains(err.Error(), "secret unuse OPENAI_API_KEY --global") {
+		t.Fatalf("missing global secret: %v", err)
+	}
+	n.Secrets.Set(secrets.Secret{Name: "OPENAI_API_KEY", Hosts: []string{"api.openai.com"}, Value: []byte("sk-realvalue1234")})
+	n.Secrets.Set(secrets.Secret{Name: "GITHUB_TOKEN", Hosts: []string{"github.com"}, Value: []byte("ghp_realvalue123")})
+	os.WriteFile(filepath.Join(rec.Project, ".windevvm.toml"), []byte("[secrets]\nuse = [\"GITHUB_TOKEN\"]\n"), 0o644)
+	rec.Secrets = []string{"OPENAI_API_KEY"} // also global: no duplicate
+	s, err := n.Setup(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(s.InUse, ",") != "GITHUB_TOKEN,OPENAI_API_KEY" {
+		t.Fatalf("in use = %v", s.InUse)
 	}
 }

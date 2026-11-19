@@ -47,11 +47,14 @@ The first `windevvm up` copies the project into the VM at `/home/dev/<folder>`, 
 
 ```powershell
 windevvm pull           # VM branches -> windevvm/<branch> on the host; nothing is checked out or merged
-windevvm ports add 3000 # http://localhost:3000 reaches port 3000 in the VM (also VM-loopback-only servers)
-windevvm ports          # forwards, and what is listening in the VM
+windevvm ports          # forwards, what is listening in the VM, and why a port isn't forwarded
+windevvm ports add 8080:80 # a manual forward: http://localhost:8080 reaches port 80 in the VM
+windevvm ports manual   # stop auto forwarding for this VM (ports auto turns it back on, ports reset inherits)
 windevvm code           # VS Code Remote-SSH into the project folder (asks to add an Include to ~/.ssh/config)
 windevvm top            # live CPU, memory, disk and network per VM against caps and budget
 ```
+
+**Port forwarding:** by default every TCP port of 1024 or above that listens in the VM is forwarded to the same port on localhost, within about two seconds, including servers that listen only on the VM's loopback. The forward closes when the port has been gone for two samples or the VM stops. Manual forwards (`ports add`) always win and can map a different host port or a guest port below 1024. A port already in use on Windows (on localhost or any address), or already forwarded from another VM, is skipped, and `windevvm ports` says why; the first VM to claim a port keeps it. A host program started later on the same port can't take it while the forward is open, so pick `ports manual` if that matters. Set `ports = "manual"` in `config.toml` or at the top of `.windevvm.toml` to forward only what you add; `windevvm ports auto|manual` overrides both for one VM. Browsers share cookies across all localhost ports, so a dev server in one VM can read cookies set by another VM's server on a different port.
 
 Servers listening on all interfaces in the VM are also reachable from the host at `http://<VM IP>:<port>`. For VS Code's server and extensions, the `@vscode` preset must be allowed (it is in new global policies; otherwise `windevvm network allow @vscode --global`).
 
@@ -86,7 +89,7 @@ disk = "200GB"
 
 ## Network
 
-Every VM gets its own proxy at `10.77.0.1:<18000 + last octet of its IP>`, run by a background daemon that `windevvm up` starts on demand (`windevvm daemon status|stop|restart`). On each `up`, windevvm pushes into the VM over SSH: the local CA certificate, `HTTP(S)_PROXY`/`NO_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, apt, git and npm proxy settings, and one placeholder env var per secret in use. A Hyper-V port ACL lets each VM send only from its own address.
+Every VM gets its own proxy at `10.77.0.1:<18000 + last octet of its IP>`, run by a background daemon that `windevvm up` starts on demand (`windevvm daemon status|stop|restart`). On each `up`, windevvm pushes into the VM over SSH: the local CA certificate, `HTTP(S)_PROXY`/`NO_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, apt, git and npm proxy settings, `DISABLE_AUTOUPDATER=1`, and one placeholder env var per secret in use. A Hyper-V port ACL lets each VM send only from its own address.
 
 ```powershell
 windevvm network                     # tier, rules by source, always-allowed hosts, secrets in use
@@ -119,7 +122,38 @@ windevvm secret unuse GITHUB_TOKEN
 
 Built-in `--preset` bindings: `github` (github.com, api.github.com, uploads.github.com, codeload.github.com, raw.githubusercontent.com), `anthropic` (api.anthropic.com), `openai` (api.openai.com) and `npm` (registry.npmjs.org). Otherwise give the hosts with `--hosts`. The secret goes into request headers only, unless `--in header,url,body` says otherwise.
 
+`windevvm secret use NAME --global` gives a secret to every VM (`unuse NAME --global` takes it back). The list is kept in `%LOCALAPPDATA%\windevvm\global-secrets.json`, and a VM's secrets are its own `secret use` list, its project's `[secrets] use` and the global list together. `secret ls` marks the global ones. `secret rm` refuses to delete a secret in global use unless you pass `-f`, which also drops it from the list.
+
 `[secrets] use = ["GITHUB_TOKEN"]` in `.windevvm.toml` does the same as `secret use`. Inside the VM the variable holds a placeholder unique to that VM. The proxy swaps in the real value only in HTTPS requests to the secret's hosts, and blocks the request if the placeholder is headed anywhere else it can see (an intercepted host, or plain HTTP). For GitHub, GitLab, Bitbucket and Codeberg, git is set up to send the placeholder as its HTTPS password. Shells that were open before `secret use` keep their old environment.
+
+## Coding agents
+
+Claude Code and Codex are installed in the base image. windevvm can log them in and give them your settings without the real credentials ever entering a VM.
+
+```powershell
+windevvm agent login claude     # runs claude setup-token on the host if it is installed, then asks you to paste the token
+windevvm agent login codex      # asks for an OpenAI API key
+windevvm agent                  # login state and imported settings per agent
+windevvm agent logout claude    # takes the token away from every VM and deletes it (-y skips the question)
+```
+
+`agent login claude` stores the token as the secret `CLAUDE_CODE_OAUTH_TOKEN`, bound to `api.anthropic.com` (headers only), and puts it in global use, so every VM gets a placeholder for it. A `claude setup-token` token is tied to your Claude subscription and lasts about a year; run `agent login claude` again when it expires. Without Claude Code on the host, run `claude setup-token` on any machine that has it and paste the result. `agent login codex` does the same with `OPENAI_API_KEY`, bound to `api.openai.com`, and on every `windevvm up` logs Codex in with the placeholder (`codex login --with-api-key`) unless it already is. A failed Codex login is a warning, not a failed `up`.
+
+On every `up`, windevvm also sets `hasCompletedOnboarding` in the VM's `~/.claude.json` (keeping its other keys), so `claude` starts without the theme and login screens, and sets `DISABLE_AUTOUPDATER=1` so Claude Code doesn't update itself in the background.
+
+Signing in with a ChatGPT plan for Codex, or with Claude's own `/login` subscription flow, isn't supported yet. Both use short-lived tokens that are refreshed as they run, and the proxy would have to handle that refresh to keep the real tokens out of the VM.
+
+### Settings
+
+```powershell
+windevvm agent import claude    # copies settings from %USERPROFILE%\.claude into windevvm's store
+windevvm agent import codex     # copies config.toml and AGENTS.md from %USERPROFILE%\.codex
+windevvm agent save claude      # copies the files back from this project's VM, after showing a diff
+```
+
+`agent import claude` copies `settings.json`, `CLAUDE.md`, and the `commands`, `agents` and `skills` folders into `%LOCALAPPDATA%\windevvm\agents\claude`. Nothing else is copied: no credentials, history, projects, plugins or caches. It drops `hooks`, `statusLine` and `apiKeyHelper` from `settings.json`, because they run host programs (often PowerShell or `C:\` paths) that don't exist in the VM, and prints what it dropped. `--keep-hooks` keeps `hooks` and `statusLine`. `agent import codex` copies `config.toml` and `AGENTS.md`, never `auth.json`. Importing again replaces the store, after asking.
+
+Every `windevvm up` copies the store into the VM's `~/.claude` or `~/.codex`, overwriting those files and leaving every other file alone. Edits you make to those files inside a VM are overwritten on the next `up`, so keep them with `windevvm agent save claude|codex [--vm NAME]`. It reads the same set of files from the VM, shows how they differ from the store, and asks before writing. Links, and anything outside that set of files, are skipped.
 
 ## Base images
 

@@ -1,0 +1,90 @@
+package vm
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"windevvm/internal/agents"
+	"windevvm/internal/sshkeys"
+)
+
+// AgentStore is the folder holding an agent's imported settings.
+func (m *Manager) AgentStore(k agents.Kind) string { return filepath.Join(m.AgentsDir, k.Name) }
+
+// setupAgents runs on every `up` after the network push: it copies imported
+// agent settings into the VM, marks Claude Code's onboarding as done, and
+// logs Codex in with the VM's OPENAI_API_KEY placeholder. None of this is
+// worth failing `up` over, so problems are warnings.
+func (m *Manager) setupAgents(rec *Record) {
+	if m.AgentsDir == "" {
+		return
+	}
+	c, err := m.SSH.Dial(rec.IP, rec.HostKey, 10*time.Second)
+	if err != nil {
+		m.say("Warning: coding agent setup skipped: connect to %s: %v", rec.Name, err)
+		return
+	}
+	defer c.Close()
+	for _, k := range agents.Kinds {
+		if err := m.pushAgent(c, k); err != nil {
+			m.say("Warning: copying your %s settings into %s failed: %v", k.Name, rec.Name, err)
+		}
+	}
+	if out, err := sshkeys.RunInput(c, "bash -s", agents.OnboardingScript()); err != nil || !strings.Contains(out, agents.ScriptOK) {
+		m.say("Warning: marking Claude Code's first-run setup as done failed: %v %s", err, strings.TrimSpace(out))
+	}
+	if ph, ok := rec.Placeholders[agents.Codex.Secret]; ok {
+		script, err := agents.CodexLoginScript(ph)
+		if err == nil {
+			var out string
+			// A login shell, so codex (a mise shim) is on PATH.
+			out, err = sshkeys.RunInput(c, "bash -l -s", script)
+			switch {
+			case err == nil && strings.Contains(out, agents.CodexNotFound):
+				err = fmt.Errorf("codex isn't installed in the VM")
+			case err != nil || !strings.Contains(out, agents.ScriptOK):
+				err = fmt.Errorf("%v %s", err, strings.TrimSpace(out))
+			}
+		}
+		if err != nil {
+			m.say("Warning: logging Codex in with $%s failed: %v", agents.Codex.Secret, err)
+		}
+	}
+}
+
+// pushAgent copies the agent's store, if there is one, into the VM.
+func (m *Manager) pushAgent(c *ssh.Client, k agents.Kind) error {
+	files, err := agents.ReadStore(m.AgentStore(k), k)
+	if err != nil || len(files) == 0 {
+		return err
+	}
+	pr, pw := io.Pipe()
+	go func() { pw.CloseWithError(agents.WriteTar(pw, files)) }()
+	var out bytes.Buffer
+	if err := sshkeys.Stream(c, agents.PushCommand(k), pr, &out); err != nil {
+		pr.CloseWithError(err)
+		return fmt.Errorf("%v %s", err, strings.TrimSpace(out.String()))
+	}
+	return nil
+}
+
+// FetchAgent reads the agent's allowlisted settings files from a running VM.
+// rejected lists entries it left out (links, files outside the allowlist).
+func (m *Manager) FetchAgent(rec *Record, k agents.Kind) (files []agents.File, rejected []string, err error) {
+	c, err := m.SSH.Dial(rec.IP, rec.HostKey, 10*time.Second)
+	if err != nil {
+		return nil, nil, fmt.Errorf("connect to %s (is it running?): %w", rec.Name, err)
+	}
+	defer c.Close()
+	stdout, stderr, err := sshkeys.Output(c, "bash -s", agents.FetchScript(k))
+	if err != nil {
+		return nil, nil, fmt.Errorf("read %s settings from %s: %v %s", k.Name, rec.Name, err, strings.TrimSpace(stderr))
+	}
+	return agents.ReadTar(bytes.NewReader(stdout), k)
+}

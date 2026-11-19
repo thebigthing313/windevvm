@@ -69,6 +69,9 @@ const portsUsage = `usage:
   windevvm ports add PORT            forward localhost:PORT to PORT in the VM
   windevvm ports add HOST:GUEST      forward localhost:HOST to GUEST in the VM
   windevvm ports rm HOST
+  windevvm ports auto                also forward every port of 1024 or above that listens in the VM
+  windevvm ports manual              forward only the ports added with ports add
+  windevvm ports reset               drop this VM's auto/manual setting (use .windevvm.toml or config.toml)
 Add --vm NAME for another project's VM.`
 
 func parsePort(s string) (int, error) {
@@ -98,11 +101,23 @@ func cmdPorts(args []string) error {
 	if len(args) == 0 {
 		return showPorts(ctx, m, rec)
 	}
-	if len(args) != 2 {
+	if len(args) == 1 {
+		switch args[0] {
+		case "auto", "manual":
+			rec.PortsMode, _ = config.ParsePortsMode(args[0])
+		case "reset":
+			rec.PortsMode = ""
+		default:
+			return errors.New(portsUsage)
+		}
+		args = nil
+	} else if len(args) != 2 {
 		return errors.New(portsUsage)
 	}
-	switch args[0] {
-	case "add":
+	switch {
+	case args == nil:
+		// mode change, applied below
+	case args[0] == "add":
 		hostS, guestS, ok := strings.Cut(args[1], ":")
 		if !ok {
 			guestS = hostS
@@ -131,7 +146,7 @@ func cmdPorts(args []string) error {
 		}
 		rec.Ports = append(withoutHostPort(rec.Ports, host), daemon.Forward{HostPort: host, GuestPort: guest})
 		sort.Slice(rec.Ports, func(i, j int) bool { return rec.Ports[i].HostPort < rec.Ports[j].HostPort })
-	case "rm":
+	case args[0] == "rm":
 		host, err := parsePort(args[1])
 		if err != nil {
 			return err
@@ -155,24 +170,27 @@ func cmdPorts(args []string) error {
 
 func showPorts(ctx context.Context, m *vm.Manager, rec *vm.Record) error {
 	fmt.Printf("%s (%s)\n", rec.Name, rec.IP)
+	if mode, from, err := m.Net.PortsMode(rec); err == nil {
+		fmt.Printf("Mode: %s (from %s)\n", mode, from)
+	}
 	st, _ := daemonClient().Status(ctx)
-	var status []string
+	var status daemon.VMStatus
 	for _, v := range st.VMs {
 		if v.Name == rec.Name {
-			status = v.Forwards
+			status = v
 		}
 	}
-	if len(rec.Ports) == 0 {
+	if len(status.Forwards) == 0 {
+		for _, f := range rec.Ports {
+			status.Forwards = append(status.Forwards, daemon.ForwardStatus{HostPort: f.HostPort, GuestPort: f.GuestPort, State: "daemon not running"})
+		}
+	}
+	if len(status.Forwards) == 0 {
 		fmt.Println("Forwards: none (windevvm ports add 3000)")
 	} else {
 		fmt.Println("Forwards:")
-		if len(status) == 0 {
-			for _, f := range rec.Ports {
-				status = append(status, f.String())
-			}
-		}
-		for _, s := range status {
-			fmt.Println("  " + s)
+		for _, f := range status.Forwards {
+			fmt.Println("  " + f.String())
 		}
 	}
 
@@ -190,52 +208,40 @@ func showPorts(ctx context.Context, m *vm.Manager, rec *vm.Record) error {
 	if err != nil {
 		return fmt.Errorf("list listening ports: %v", err)
 	}
-	type listen struct {
-		port     int
-		loopback bool
-	}
-	seen := map[int]*listen{}
-	for _, line := range strings.Split(out, "\n") {
-		f := strings.Fields(line)
-		if len(f) < 4 {
-			continue
-		}
-		local := f[3]
-		i := strings.LastIndex(local, ":")
-		port, err := strconv.Atoi(local[i+1:])
-		if err != nil || port == 22 || port == 53 || port == 54 {
-			continue
-		}
-		addr := strings.Trim(local[:i], "[]")
-		lo := strings.HasPrefix(addr, "127.") || addr == "::1"
-		if l, ok := seen[port]; ok {
-			l.loopback = l.loopback && lo
-		} else {
-			seen[port] = &listen{port, lo}
+	var listening []daemon.Listening
+	for _, l := range daemon.ParseListening(out) {
+		if !daemon.HiddenPort(l.Port) {
+			listening = append(listening, l)
 		}
 	}
-	if len(seen) == 0 {
+	if len(listening) == 0 {
 		fmt.Println("Nothing is listening in the VM.")
 		return nil
 	}
-	ports := make([]int, 0, len(seen))
-	for p := range seen {
-		ports = append(ports, p)
+	skipped := map[int]string{}
+	for _, sk := range status.Skipped {
+		skipped[sk.Port] = sk.Reason
 	}
-	sort.Ints(ports)
 	fmt.Println("Listening in the VM:")
-	for _, p := range ports {
-		where := fmt.Sprintf("http://%s:%d from the host", rec.IP, p)
-		if seen[p].loopback {
-			where = "VM loopback only; forward it to reach it: windevvm ports add " + strconv.Itoa(p)
+	for _, l := range listening {
+		where := fmt.Sprintf("http://%s:%d from the host", rec.IP, l.Port)
+		if l.Loopback {
+			where = "VM loopback only"
 		}
-		forwarded := ""
-		for _, f := range rec.Ports {
-			if f.GuestPort == p {
-				forwarded = fmt.Sprintf(" (forwarded: http://localhost:%d)", f.HostPort)
+		note := ""
+		for _, f := range status.Forwards {
+			if f.GuestPort == l.Port && f.State == "" {
+				note = fmt.Sprintf("; forwarded: http://localhost:%d", f.HostPort)
 			}
 		}
-		fmt.Printf("  %-6d %s%s\n", p, where, forwarded)
+		switch {
+		case note != "":
+		case skipped[l.Port] != "":
+			note = "; not forwarded: " + skipped[l.Port]
+		case !status.AutoPorts:
+			note = "; forward it with: windevvm ports add " + strconv.Itoa(l.Port)
+		}
+		fmt.Printf("  %-6d %s%s\n", l.Port, where, note)
 	}
 	return nil
 }

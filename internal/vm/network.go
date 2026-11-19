@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -28,6 +29,34 @@ type Net struct {
 	GlobalPolicy string // path of the global policy file
 	// IdleTimeout is the global idle_timeout.
 	IdleTimeout config.Duration
+	// GlobalPorts is the global ports mode; empty means auto.
+	GlobalPorts config.PortsMode
+	// GlobalSecrets lists the secrets every VM uses; nil means none.
+	GlobalSecrets *secrets.GlobalUse
+}
+
+// PortsMode returns a VM's ports mode and where it comes from. The VM's own
+// override (windevvm ports auto|manual) beats the project file, which beats
+// config.toml; the default is auto.
+func (n *Net) PortsMode(rec *Record) (config.PortsMode, string, error) {
+	proj, err := config.LoadProject(rec.Project)
+	if err != nil {
+		return "", "", err
+	}
+	mode, from := n.portsMode(rec, proj)
+	return mode, from, nil
+}
+
+func (n *Net) portsMode(rec *Record, proj config.Project) (config.PortsMode, string) {
+	switch {
+	case rec.PortsMode != "":
+		return rec.PortsMode, "this VM's setting (windevvm ports auto|manual)"
+	case proj.Ports != "":
+		return proj.Ports, config.ProjectFile
+	case n.GlobalPorts != "":
+		return n.GlobalPorts, "config.toml"
+	}
+	return config.PortsAuto, "default"
 }
 
 // ProxyAddr is where a VM's proxy listens on the host.
@@ -84,7 +113,13 @@ func (n *Net) Setup(rec *Record) (*Setup, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Setup{Project: proj, InUse: egress.SecretsInUse(proj.Secrets.Use, rec.Secrets)}
+	var everyVM []string
+	if n.GlobalSecrets != nil {
+		if everyVM, err = n.GlobalSecrets.Names(); err != nil {
+			return nil, err
+		}
+	}
+	s := &Setup{Project: proj, InUse: egress.SecretsInUse(proj.Secrets.Use, rec.Secrets, everyVM)}
 	s.Inputs = egress.Inputs{
 		TierOverride: rec.Tier,
 		ProjectTier:  proj.Network.Tier,
@@ -96,6 +131,9 @@ func (n *Net) Setup(rec *Record) (*Setup, error) {
 	}
 	for _, name := range s.InUse {
 		meta, err := n.Secrets.Meta(name)
+		if errors.Is(err, secrets.ErrNotFound) && slices.Contains(everyVM, name) {
+			return nil, fmt.Errorf("every VM uses secret %s, which isn't set; set it with: windevvm secret set %s --preset ... (or stop using it: windevvm secret unuse %s --global)", name, name, name)
+		}
 		if errors.Is(err, secrets.ErrNotFound) {
 			return nil, fmt.Errorf("%s uses secret %s, which isn't set; set it with: windevvm secret set %s --preset ... (or stop using it)", rec.Name, name, name)
 		}
@@ -200,16 +238,19 @@ func (n *Net) Targets() ([]daemon.Target, map[string]error, error) {
 			continue
 		}
 		idle := n.IdleTimeout
-		if p, err := config.LoadProject(rec.Project); err == nil && p.IdleTimeout != 0 {
-			idle = p.IdleTimeout
+		proj, _ := config.LoadProject(rec.Project) // ProxyVM already read it without error
+		if proj.IdleTimeout != 0 {
+			idle = proj.IdleTimeout
 		}
 		var timeout time.Duration
 		if idle.Enabled() {
 			timeout = time.Duration(idle)
 		}
+		mode, _ := n.portsMode(rec, proj)
 		out = append(out, daemon.Target{
 			Name: rec.Name, Addr: addr, VM: v,
 			IP: rec.IP, HostKey: rec.HostKey, Forwards: rec.Ports, IdleTimeout: timeout,
+			AutoPorts: mode == config.PortsAuto,
 		})
 	}
 	return out, errs, nil

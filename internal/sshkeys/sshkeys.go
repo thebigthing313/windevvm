@@ -204,3 +204,18 @@ func Stream(c *ssh.Client, cmd string, stdin io.Reader, out io.Writer) error {
 	s.Stdin, s.Stdout, s.Stderr = stdin, out, out
 	return s.Run(cmd)
 }
+
+// Output executes a script (as stdin to cmd) and returns its standard output
+// and standard error separately, for commands whose stdout is data.
+func Output(c *ssh.Client, cmd, stdin string) (stdout []byte, stderr string, err error) {
+	s, err := c.NewSession()
+	if err != nil {
+		return nil, "", err
+	}
+	defer s.Close()
+	var out, errb strings.Builder
+	s.Stdin = strings.NewReader(stdin)
+	s.Stdout, s.Stderr = &out, &errb
+	err = s.Run(cmd)
+	return []byte(out.String()), errb.String(), err
+}

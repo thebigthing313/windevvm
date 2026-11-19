@@ -17,7 +17,7 @@ Usage:
   windevvm ls              list VMs, their caps and the host budget
   windevvm top [--once]    live CPU, memory, disk and network per VM, against caps and budget
   windevvm pull            fetch the VM clone's branches into windevvm/<branch> (nothing is checked out)
-  windevvm ports [add [HOST:]GUEST | rm HOST]   forward localhost ports into the VM
+  windevvm ports [add [HOST:]GUEST | rm HOST | auto | manual | reset]   localhost port forwards (auto by default)
   windevvm code [-y]       open the project in VS Code (Remote-SSH)
 
   windevvm setup           one-time host setup (asks for administrator rights)
@@ -28,7 +28,13 @@ Usage:
   windevvm secret set NAME [--preset P | --hosts h1,h2] [--in header,url,body] [--from-env VAR]
   windevvm secret ls
   windevvm secret rm NAME [-f]
-  windevvm secret use NAME... / unuse NAME...   expose a secret to this project's VM (as a placeholder)
+  windevvm secret use NAME... / unuse NAME... [--global]   expose a secret to this project's VM (or every VM) as a placeholder
+
+  windevvm agent           coding agents: login state and imported settings
+  windevvm agent login claude|codex    store a Claude setup-token or OpenAI API key for every VM
+  windevvm agent logout claude|codex [-y]
+  windevvm agent import claude|codex [--keep-hooks] [-y]   copy host settings, pushed into VMs on up
+  windevvm agent save claude|codex [--vm NAME] [-y]        copy a VM's settings back, after a diff
 
   windevvm network         show this VM's network policy
   windevvm network none|allowlist|internet|reset
@@ -67,6 +73,8 @@ func main() {
 		err = cmdImage(args[1:])
 	case "secret":
 		err = cmdSecret(args[1:])
+	case "agent", "agents":
+		err = cmdAgent(args[1:])
 	case "network", "net":
 		err = cmdNetwork(args[1:])
 	case "pull":

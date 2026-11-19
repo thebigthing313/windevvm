@@ -170,6 +170,9 @@ type Global struct {
 	// IdleTimeout stops a running VM after this long with no SSH connection
 	// and little CPU use. Default 30m; "off" disables it.
 	IdleTimeout Duration `toml:"idle_timeout"`
+	// Ports is "auto" (forward every listening port of 1024 or above to
+	// localhost) or "manual" (only windevvm ports add). Unset means auto.
+	Ports PortsMode `toml:"ports"`
 }
 
 // Defaults are used for anything config.toml doesn't set.
@@ -240,6 +243,8 @@ type Project struct {
 	} `toml:"secrets"`
 	// IdleTimeout overrides the global idle_timeout for this project.
 	IdleTimeout Duration `toml:"idle_timeout"`
+	// Ports overrides the global ports mode for this project.
+	Ports PortsMode `toml:"ports"`
 }
 
 // LoadProject reads dir/.windevvm.toml if it exists.

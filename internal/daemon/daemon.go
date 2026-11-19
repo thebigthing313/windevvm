@@ -33,16 +33,23 @@ type Target struct {
 	HostKey string
 	// Forwards are localhost ports forwarded into the VM while it runs.
 	Forwards []Forward
+	// AutoPorts also forwards every port of 1024 or above that listens in
+	// the VM, to the same port on localhost.
+	AutoPorts bool
 	// IdleTimeout stops the VM after this long idle; 0 disables it.
 	IdleTimeout time.Duration
 }
 
 // VMStatus reports one VM's listener.
 type VMStatus struct {
-	Name     string   `json:"name"`
-	Addr     string   `json:"addr,omitempty"`
-	Error    string   `json:"error,omitempty"`
-	Forwards []string `json:"forwards,omitempty"`
+	Name     string          `json:"name"`
+	Addr     string          `json:"addr,omitempty"`
+	Error    string          `json:"error,omitempty"`
+	Forwards []ForwardStatus `json:"port_forwards,omitempty"`
+	// AutoPorts is set when the VM's listening ports are forwarded
+	// automatically; Skipped are those that aren't, and why.
+	AutoPorts bool          `json:"auto_ports,omitempty"`
+	Skipped   []SkippedPort `json:"skipped_ports,omitempty"`
 	// IdleSince is when the VM was last seen busy, if it is idle now.
 	IdleSince   time.Time     `json:"idle_since,omitempty"`
 	IdleTimeout time.Duration `json:"idle_timeout,omitempty"`
@@ -74,6 +81,13 @@ type Server struct {
 	Host Host
 	// DialVM connects to a port inside a VM (over SSH), for port forwards.
 	DialVM func(t Target, port int) (net.Conn, error)
+	// WatchPorts opens a session streaming a VM's listening ports (over
+	// SSH), for auto forwards. Without it, only manual forwards open.
+	WatchPorts func(t Target) (PortStream, error)
+	// ProbeHost reports whether a host program already listens on
+	// localhost:port, before an auto forward opens there. Defaults to
+	// dialing 127.0.0.1 and [::1].
+	ProbeHost func(port int) bool
 	// Interval is how often the supervisor checks VMs. Default 1 minute.
 	Interval time.Duration
 	// Now is the clock, for tests. Defaults to time.Now.
@@ -279,6 +293,10 @@ func (s *Server) closeAll() {
 	for k, f := range s.sup.fwds {
 		f.close()
 		delete(s.sup.fwds, k)
+	}
+	for name, w := range s.sup.watchers {
+		w.cancel()
+		delete(s.sup.watchers, name)
 	}
 }
 

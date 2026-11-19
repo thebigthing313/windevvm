@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"syscall"
@@ -24,3 +25,6 @@ func lockFile(path string) (unlock func(), err error) {
 func Detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
+
+// addrInUse reports whether a listen failed because the address is taken.
+func addrInUse(err error) bool { return errors.Is(err, syscall.EADDRINUSE) }

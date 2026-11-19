@@ -30,6 +30,9 @@ func newNet(cfg config.Global) *vm.Net {
 		Secrets:      store(),
 		GlobalPolicy: paths.PolicyPath(),
 		IdleTimeout:  cfg.IdleTimeout,
+		GlobalPorts:  cfg.Ports,
+		// GlobalSecrets is the machine-written list behind secret use --global.
+		GlobalSecrets: globalUse(),
 	}
 }
 
@@ -152,6 +155,9 @@ func printDaemonStatus(st daemon.Status) {
 			for _, f := range v.Forwards {
 				fmt.Printf("  %-28s forward %s\n", "", f)
 			}
+			for _, sk := range v.Skipped {
+				fmt.Printf("  %-28s not forwarded: %d (%s)\n", "", sk.Port, sk.Reason)
+			}
 			if !v.IdleSince.IsZero() {
 				fmt.Printf("  %-28s idle since %s (stops after %s)\n", "", v.IdleSince.Format("15:04"), v.IdleTimeout)
 			}
@@ -180,8 +186,9 @@ func runDaemon() error {
 	keys := &sshkeys.Dir{Path: filepath.Join(paths.DataDir(), "ssh")}
 	s := &daemon.Server{
 		Dir: dir, CA: authority, Load: n.Targets, Log: log,
-		Host:   hvHost{&hyperv.Client{}},
-		DialVM: (&vmDialer{keys: keys}).dial,
+		Host:       hvHost{&hyperv.Client{}},
+		DialVM:     (&vmDialer{keys: keys}).dial,
+		WatchPorts: watchPorts(keys),
 	}
 	ctx, cancel := signalContext()
 	defer cancel()
@@ -210,8 +217,59 @@ func (h hvHost) States(ctx context.Context) (map[string]daemon.VMState, error) {
 	return out, nil
 }
 
-func (h hvHost) Connections(ctx context.Context) (map[string]int, error) {
-	return h.hv.Connections(ctx, vm.HostIP)
+func (h hvHost) Connections(ctx context.Context) ([]daemon.Conn, error) {
+	conns, err := h.hv.Connections(ctx, vm.HostIP)
+	out := make([]daemon.Conn, 0, len(conns))
+	for _, c := range conns {
+		out = append(out, daemon.Conn{RemoteIP: c.RemoteAddress, LocalPort: c.LocalPort})
+	}
+	return out, err
+}
+
+// watchPorts opens the daemon's port watcher session to a VM: its own SSH
+// connection (not the forwarding pool, which closes when unused) running
+// daemon.WatchCommand.
+func watchPorts(keys *sshkeys.Dir) func(t daemon.Target) (daemon.PortStream, error) {
+	return func(t daemon.Target) (daemon.PortStream, error) {
+		c, err := keys.Dial(t.IP, t.HostKey, 10*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		sess, err := c.NewSession()
+		if err != nil {
+			c.Close()
+			return nil, err
+		}
+		out, err := sess.StdoutPipe()
+		if err == nil {
+			err = sess.Start(daemon.WatchCommand)
+		}
+		if err != nil {
+			c.Close()
+			return nil, err
+		}
+		port := 0
+		if a, ok := c.LocalAddr().(*net.TCPAddr); ok {
+			port = a.Port
+		}
+		return &sshPortStream{c: c, r: daemon.NewSampleReader(out), port: port}, nil
+	}
+}
+
+type sshPortStream struct {
+	c    *ssh.Client
+	r    *daemon.SampleReader
+	port int
+	once sync.Once
+}
+
+func (s *sshPortStream) LocalPort() int                    { return s.port }
+func (s *sshPortStream) Next() ([]daemon.Listening, error) { return s.r.Next() }
+
+// Close drops the whole SSH connection, which unblocks Next.
+func (s *sshPortStream) Close() error {
+	s.once.Do(func() { s.c.Close() })
+	return nil
 }
 
 func (h hvHost) Stop(ctx context.Context, name string) error {
@@ -244,6 +302,11 @@ func (d *vmDialer) dial(t daemon.Target, port int) (net.Conn, error) {
 			return nil, err
 		}
 		conn, err := p.client.Dial("tcp", addr)
+		if _, isOpen := err.(*ssh.OpenChannelError); isOpen {
+			// Some servers listen on [::1] only (Node resolves "localhost"
+			// to it first).
+			conn, err = p.client.Dial("tcp", net.JoinHostPort("::1", strconv.Itoa(port)))
+		}
 		if err == nil {
 			return &pooledConn{Conn: conn, d: d, ip: t.IP, p: p}, nil
 		}
