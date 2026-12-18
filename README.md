@@ -60,6 +60,28 @@ Servers listening on all interfaces in the VM are also reachable from the host a
 
 **Idle stop:** the daemon stops a VM after `idle_timeout` (default `30m`, `"off"` to disable) with no TCP connection between it and the host (shells, VS Code, active port forwards, browsing its IP, and its own requests through the proxy all count), no proxy requests since the last check, and CPU under 5%. Set it in `config.toml`, or per project at the top of `.windevvm.toml`: `idle_timeout = "2h"`.
 
+## Docker
+
+A project that needs Docker asks for it in `.windevvm.toml`:
+
+```toml
+[features]
+docker = true
+```
+
+On every `windevvm up` for that project, windevvm then:
+
+- installs Docker Engine and the Compose plugin from Ubuntu's archive, the first time only
+- points the Docker daemon at the VM's proxy, so image pulls work (the daemon doesn't read the proxy settings in `/etc/environment`)
+- adds `dev` to the `docker` group, so `docker` works without `sudo`
+- allows the `@docker` preset (Docker Hub) for this VM
+
+Projects that don't ask for Docker don't get it installed or Docker Hub allowed. If a project has a `compose.yaml`, `docker-compose.yml` or `Dockerfile` but no `docker` setting, `up` prints a note saying how to turn it on; `docker = false` hides the note.
+
+Containers run inside the VM, so they share its CPU, memory and disk caps. Ports they publish are forwarded to `localhost` on Windows like any other port. `windevvm network` lists Docker Hub under `.windevvm.toml [features]`, and a tier of `none` or a deny rule still blocks it. Images from other registries need their hosts allowed (`ghcr.io` is in `@github`).
+
+Containers don't get the proxy settings, because they would also send HTTP between containers (`http://electric:3000`) to the proxy, which can't resolve Compose service names. A `docker build` step or container that needs the internet needs the proxy passed in, for example `docker build --build-arg HTTPS_PROXY=$HTTPS_PROXY .`, or `HTTPS_PROXY` and `NO_PROXY` set in the Compose file.
+
 ## Resource caps
 
 Defaults are in `%LOCALAPPDATA%\windevvm\config.toml`. Override them per project in `.windevvm.toml`:
@@ -104,7 +126,7 @@ windevvm doctor                      # checks the lockdown from inside the VM
 
 Rules come from three places, and denies always win:
 
-- the global policy `%LOCALAPPDATA%\windevvm\policy`, created with the presets `@apt @npm @pypi @github @mise @go @crates @vscode`. `@ruby`, `@maven`, `@gradle` and `@docker` exist too but are off until you allow them.
+- the global policy `%LOCALAPPDATA%\windevvm\policy`, created with the presets `@apt @npm @pypi @github @mise @go @crates @vscode`. `@ruby`, `@maven`, `@gradle` and `@docker` exist too but are off until you allow them (`[features] docker = true` allows `@docker` for its project).
 - `[network] allow` in `.windevvm.toml`
 - the VM's own policy file, edited by `windevvm network allow|deny|rm`
 

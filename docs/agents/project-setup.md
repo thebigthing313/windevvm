@@ -31,8 +31,10 @@ Run these from the project root, which is the folder with `.git`. windevvm uses 
 - **Git state.** The VM gets a clone of every local branch and tag, with the current branch checked out. Uncommitted changes are left behind. If there are any, tell the user, and let them commit or stash before the first `up`. A folder that isn't a git repo is copied once and can't be pulled back, so suggest `git init` first.
 - **Remote.** `origin` is rewritten to its `https://` form in the VM, because SSH can't leave the VM. Pushing from the VM needs a token secret for that host (step 4).
 - **Toolchains.** These are detected from `package.json`/`.nvmrc` (node), `pyproject.toml`/`requirements.txt`/`.python-version` (python), `go.mod` (go) and `Cargo.toml`/`rust-toolchain` (rust), then installed with mise. If versions matter and the project doesn't pin them, suggest a `mise.toml` (it is installed exactly as written).
-- **Network needs.** Read the dependency manifests, Dockerfiles, CI config, `.env.example` and the code's HTTP clients for hosts the project talks to at install, build, test and run time. Package registries for apt, npm, PyPI, Go, crates, mise and GitHub are allowed by default. `windevvm network presets` lists the presets and their hosts. `@ruby`, `@maven`, `@gradle` and `@docker` exist but are off by default.
-- **Non-HTTP services.** Only HTTP(S) can leave the VM. A project that needs Postgres, MySQL, Redis, MongoDB, SMTP or similar has to run them inside the VM (apt packages or a local install). Docker isn't in the base image. Plan for local services, and list anything that can only work against a remote non-HTTP service as a limitation.
+- **Network needs.** Read the dependency manifests, Dockerfiles, CI config, `.env.example` and the code's HTTP clients for hosts the project talks to at install, build, test and run time. Package registries for apt, npm, PyPI, Go, crates, mise and GitHub are allowed by default. `windevvm network presets` lists the presets and their hosts. `@ruby`, `@maven` and `@gradle` exist but are off by default. Docker is set up with `[features]` (below), not by allowing `@docker` yourself.
+- **Non-HTTP services.** Only HTTP(S) can leave the VM. A project that needs Postgres, MySQL, Redis, MongoDB, SMTP or similar has to run them inside the VM, through Docker or as apt packages. List anything that can only work against a remote non-HTTP service as a limitation.
+- **Docker.** If the project has a `compose.yaml`, `docker-compose.yml` or `Dockerfile`, or its docs start services with Docker, set `docker = true` under `[features]`. windevvm then installs Docker, connects its daemon to the proxy and allows Docker Hub. Add rules for any other registry the images come from. Containers don't get the proxy settings, so a `docker build` or container that downloads things needs `HTTPS_PROXY` passed in. Count the containers' memory limits when choosing `memory_max`.
+- **Windows-only scripts.** Commands that call `.cmd`, `.ps1` or `powershell` don't work in the Linux VM. Use the underlying commands directly (for example `pnpm dev:server` in place of an mprocs file that runs `pnpm.cmd`), and mention it to the user.
 - **Secrets.** List the credentials the project needs (from `.env.example`, config and docs) and sort them:
   - **Sent in HTTP headers to known HTTPS hosts** (API keys, bearer tokens, git tokens): these can be windevvm secrets. The VM sees a placeholder, and the proxy swaps in the real value only for the bound hosts.
   - **Sent in a URL query or request body:** these work too, but need `--in url` or `--in body` when the user sets them.
@@ -46,6 +48,9 @@ Put it in the project root. It holds no secret values, so it is fine to commit. 
 ```toml
 # idle_timeout = "2h"   # default 30m; "off" never stops the VM
 # ports = "manual"      # default "auto" forwards every listening port >= 1024 to localhost
+
+[features]
+docker = true            # Docker Engine + Compose in the VM, Docker Hub allowed
 
 [resources]
 memory_max = "8GB"

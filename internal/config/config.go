@@ -241,11 +241,26 @@ type Project struct {
 	Secrets struct {
 		Use []string `toml:"use"`
 	} `toml:"secrets"`
+	// Features are what the project needs set up in its VM beyond the
+	// detected toolchains. Each is off unless the project asks for it.
+	Features Features `toml:"features"`
 	// IdleTimeout overrides the global idle_timeout for this project.
 	IdleTimeout Duration `toml:"idle_timeout"`
 	// Ports overrides the global ports mode for this project.
 	Ports PortsMode `toml:"ports"`
 }
+
+// Features is the [features] table of .windevvm.toml.
+type Features struct {
+	// Docker installs Docker Engine and Compose in the VM, points the
+	// Docker daemon at the VM's proxy, and allows the @docker preset. Unset
+	// (nil) and false both mean off; an explicit false also silences the
+	// hint `up` prints for projects with compose files.
+	Docker *bool `toml:"docker"`
+}
+
+// DockerOn reports whether the project asks for Docker.
+func (f Features) DockerOn() bool { return f.Docker != nil && *f.Docker }
 
 // LoadProject reads dir/.windevvm.toml if it exists.
 func LoadProject(dir string) (Project, error) {

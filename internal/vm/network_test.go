@@ -167,3 +167,33 @@ func TestNetGlobalSecrets(t *testing.T) {
 		t.Fatalf("in use = %v", s.InUse)
 	}
 }
+
+func TestNetDockerFeature(t *testing.T) {
+	n, rec := testNet(t)
+	toml := filepath.Join(rec.Project, ".windevvm.toml")
+	for _, c := range []struct {
+		file  string
+		allow bool
+	}{
+		{"", false},
+		{"[features]\ndocker = false\n", false},
+		{"[features]\ndocker = true\n", true},
+		// Denies still win over a feature's rules.
+		{"[features]\ndocker = true\n[network]\nallow = [\"!registry-1.docker.io\"]\n", false},
+	} {
+		os.WriteFile(toml, []byte(c.file), 0o644)
+		p, err := n.Policy(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Decide("registry-1.docker.io", 443).Allow; got != c.allow {
+			t.Errorf("%q: Docker Hub allowed=%v, want %v", c.file, got, c.allow)
+		}
+	}
+	// A tier of none ignores the feature's rules like any other allow rule.
+	os.WriteFile(toml, []byte("[features]\ndocker = true\n"), 0o644)
+	rec.Tier = "none"
+	if p, _ := n.Policy(rec); p.Decide("registry-1.docker.io", 443).Allow {
+		t.Error("tier none allowed Docker Hub")
+	}
+}

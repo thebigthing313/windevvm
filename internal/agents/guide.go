@@ -13,7 +13,10 @@ import (
 // AGENTS.md.
 //
 //go:embed guide.md
-var Guide string
+var guideFile string
+
+// Guide is guide.md with LF line endings, whatever the checkout uses.
+var Guide = strings.ReplaceAll(guideFile, "\r\n", "\n")
 
 // GuideClaudePath is Claude Code's managed-policy CLAUDE.md on Linux. Claude
 // Code loads it in every project, before the user's own ~/.claude/CLAUDE.md,

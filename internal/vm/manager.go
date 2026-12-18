@@ -177,6 +177,8 @@ func (m *Manager) Up(ctx context.Context, project string) (*Record, error) {
 	}
 	// After Configure, so the placeholders the agents use are in place.
 	m.setupAgents(rec)
+	// After Configure too: installing Docker goes through the proxy.
+	m.setupFeatures(rec)
 	// Only VMs created by this version copy the project in; older VMs may
 	// already hold the user's work in that folder.
 	if rec.NeedsCopy {

@@ -59,3 +59,9 @@ func TestPrepareSavedStripsCodexGuide(t *testing.T) {
 		t.Fatalf("an AGENTS.md holding only the guide should be dropped, got %q", out)
 	}
 }
+
+func TestGuideHasNoCR(t *testing.T) {
+	if strings.Contains(Guide, "\r") || strings.Contains(GuideScript(), "\r") {
+		t.Fatal("CR in the guide; the VM would get CRLF files")
+	}
+}

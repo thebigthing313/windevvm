@@ -27,6 +27,13 @@ This machine is an isolated Hyper-V VM (Ubuntu 24.04) that windevvm runs on the 
 - Remotes use HTTPS. SSH remotes (`git@github.com:...`) can't connect, so use the `https://` form.
 - When a token for the git host (GitHub, GitLab, Bitbucket or Codeberg) is set up, git already sends its placeholder as the password, so `git push` and `git fetch` work with no extra setup. Without one, pushing fails and work goes back to the host through `windevvm pull`.
 
+## Docker
+
+- Docker and `docker compose` are installed only if the project sets `docker = true` under `[features]` in its `.windevvm.toml`. If you need Docker and it isn't installed, ask the user to add that and run `windevvm up` on the host. Don't install it yourself: the Docker daemon needs proxy settings that windevvm writes.
+- Images come from Docker Hub. Other registries need their hosts allowed.
+- Containers don't get the proxy settings. A `docker build` step or container that downloads things needs them passed in, for example `--build-arg HTTPS_PROXY=$HTTPS_PROXY`. Leave service-to-service traffic direct.
+- Containers count against this VM's memory cap.
+
 ## Ports and servers
 
 - Any TCP port of 1024 or above that a server listens on in this VM is forwarded to the same port on the host's `localhost` within about two seconds, even if it listens only on 127.0.0.1. Tell the user to open `http://localhost:<port>` on Windows.

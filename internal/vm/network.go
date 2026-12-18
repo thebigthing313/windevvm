@@ -14,6 +14,7 @@ import (
 	"windevvm/internal/config"
 	"windevvm/internal/daemon"
 	"windevvm/internal/egress"
+	"windevvm/internal/features"
 	"windevvm/internal/inject"
 	"windevvm/internal/policy"
 	"windevvm/internal/proxy"
@@ -129,6 +130,9 @@ func (n *Net) Setup(rec *Record) (*Setup, error) {
 			{Name: "VM policy (" + n.Store.PolicyPath(rec.Name) + ")", Rules: egress.ParseLines(own)},
 		},
 	}
+	if rules := featureRules(proj.Features); len(rules) > 0 {
+		s.Inputs.Sources = append(s.Inputs.Sources, egress.Source{Name: config.ProjectFile + " [features]", Rules: rules})
+	}
 	for _, name := range s.InUse {
 		meta, err := n.Secrets.Meta(name)
 		if errors.Is(err, secrets.ErrNotFound) && slices.Contains(everyVM, name) {
@@ -143,6 +147,15 @@ func (n *Net) Setup(rec *Record) (*Setup, error) {
 		s.Inputs.Secrets = append(s.Inputs.Secrets, meta)
 	}
 	return s, nil
+}
+
+// featureRules are the network rules the project's features need. They are
+// a policy source of their own, so tiers and denies apply to them as usual.
+func featureRules(f config.Features) []string {
+	if f.DockerOn() {
+		return features.DockerRules
+	}
+	return nil
 }
 
 // Policy returns a VM's effective network policy.
