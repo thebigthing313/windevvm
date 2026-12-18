@@ -1,1 +1,4 @@
 bin/
+
+# Manual test wizards (no product functionality)
+scripts/test-drive.sh
