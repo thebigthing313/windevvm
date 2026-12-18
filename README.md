@@ -139,6 +139,10 @@ windevvm agent logout claude    # takes the token away from every VM and deletes
 
 `agent login claude` stores the token as the secret `CLAUDE_CODE_OAUTH_TOKEN`, bound to `api.anthropic.com` (headers only), and puts it in global use, so every VM gets a placeholder for it. A `claude setup-token` token is tied to your Claude subscription and lasts about a year; run `agent login claude` again when it expires. Without Claude Code on the host, run `claude setup-token` on any machine that has it and paste the result. `agent login codex` does the same with `OPENAI_API_KEY`, bound to `api.openai.com`, and on every `windevvm up` logs Codex in with the placeholder (`codex login --with-api-key`) unless it already is. A failed Codex login is a warning, not a failed `up`.
 
+Every `up` also installs a short guide for the agents, [internal/agents/guide.md](internal/agents/guide.md). It tells them they are in a windevvm VM and covers the clone, the proxy and `windevvm-why`, placeholder secrets, HTTPS-only git and port forwarding. Claude Code gets it as its managed `/etc/claude-code/CLAUDE.md`, which loads alongside your own `~/.claude/CLAUDE.md`. Codex gets it as a block between `<!-- BEGIN windevvm -->` and `<!-- END windevvm -->` at the end of `~/.codex/AGENTS.md`, which `agent save` leaves out. Codex ignores the block if the VM has a `~/.codex/AGENTS.override.md`.
+
+To have an agent on the host set up a project for windevvm, point it at [docs/agents/project-setup.md](docs/agents/project-setup.md).
+
 On every `up`, windevvm also sets `hasCompletedOnboarding` in the VM's `~/.claude.json` (keeping its other keys), so `claude` starts without the theme and login screens, and sets `DISABLE_AUTOUPDATER=1` so Claude Code doesn't update itself in the background.
 
 Signing in with a ChatGPT plan for Codex, or with Claude's own `/login` subscription flow, isn't supported yet. Both use short-lived tokens that are refreshed as they run, and the proxy would have to handle that refresh to keep the real tokens out of the VM.

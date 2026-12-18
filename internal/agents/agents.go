@@ -331,12 +331,23 @@ func copyLimited(r io.Reader) ([]byte, error) {
 // PrepareSaved readies settings fetched from a VM for the store. A VM is
 // less trusted than the host, and the store is pushed into every VM, so
 // apiKeyHelper is always dropped from Claude's settings.json (as on import);
-// droppedHelper reports whether it was there.
+// droppedHelper reports whether it was there. windevvm's own guide block is
+// taken out of Codex's AGENTS.md, since every `up` adds it back.
 func PrepareSaved(k Kind, files []File) (out []File, droppedHelper bool, err error) {
-	out = append([]File(nil), files...)
 	if k.Name != Claude.Name {
+		for _, f := range files {
+			if k.Name == Codex.Name && f.Path == "AGENTS.md" {
+				data, ok := StripGuide(f.Data)
+				if !ok {
+					continue
+				}
+				f.Data = data
+			}
+			out = append(out, f)
+		}
 		return out, false, nil
 	}
+	out = append([]File(nil), files...)
 	for i, f := range out {
 		if f.Path != "settings.json" {
 			continue

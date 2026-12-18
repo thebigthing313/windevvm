@@ -36,6 +36,10 @@ func (m *Manager) setupAgents(rec *Record) {
 			m.say("Warning: copying your %s settings into %s failed: %v", k.Name, rec.Name, err)
 		}
 	}
+	// After the store push, which may have replaced ~/.codex/AGENTS.md.
+	if out, err := sshkeys.RunInput(c, "bash -s", agents.GuideScript()); err != nil || !strings.Contains(out, agents.ScriptOK) {
+		m.say("Warning: installing the windevvm guide for coding agents failed: %v %s", err, strings.TrimSpace(out))
+	}
 	if out, err := sshkeys.RunInput(c, "bash -s", agents.OnboardingScript()); err != nil || !strings.Contains(out, agents.ScriptOK) {
 		m.say("Warning: marking Claude Code's first-run setup as done failed: %v %s", err, strings.TrimSpace(out))
 	}
