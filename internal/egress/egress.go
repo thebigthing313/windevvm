@@ -53,7 +53,13 @@ var Presets = map[string][]string{
 	"ruby":   {"rubygems.org", "*.rubygems.org", "cache.ruby-lang.org"},
 	"maven":  {"repo.maven.apache.org", "repo1.maven.org"},
 	"gradle": {"services.gradle.org", "downloads.gradle.org", "plugins.gradle.org", "plugins-artifacts.gradle.org"},
-	"docker": {"docker.io", "registry-1.docker.io", "auth.docker.io", "index.docker.io", "production.cloudflare.docker.com"},
+	// Docker Hub serves image layers from more than one CDN and moves
+	// between them: blob pulls redirect to any of the last three.
+	"docker": {
+		"docker.io", "registry-1.docker.io", "auth.docker.io", "index.docker.io",
+		"production.cloudflare.docker.com", "production.cloudfront.docker.com",
+		"docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com",
+	},
 }
 
 // PresetNotes say what each preset is for, for windevvm network presets.
