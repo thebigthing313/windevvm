@@ -82,14 +82,67 @@ func (d *Dir) ensureKey() (ssh.Signer, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(d.keyPath(), []byte(priv), 0o600); err != nil {
+		b = []byte(priv)
+		if err := writePrivate(d.keyPath(), b); errors.Is(err, fs.ErrExist) {
+			// Another windevvm process (the daemon) made it first.
+			if b, err = os.ReadFile(d.keyPath()); err != nil {
+				return nil, err
+			}
+		} else if err != nil {
 			return nil, err
 		}
-		b = []byte(priv)
 	} else if err != nil {
 		return nil, err
 	}
+	// Checked on every load, so a key whose ACL was opened up later (or
+	// before windevvm set it) is repaired. windevvm's own client doesn't
+	// care, but git and VS Code go through OpenSSH, which refuses the key.
+	if err := lockDown(d.keyPath()); err != nil {
+		return nil, err
+	}
 	return ssh.ParsePrivateKey(b)
+}
+
+// lockDown resets path's ACL to the user and SYSTEM if anyone else can reach
+// it, and explains how to do that by hand if it can't.
+func lockDown(path string) error {
+	others, err := restrict(path)
+	switch {
+	case err == nil:
+		return nil
+	case len(others) == 0:
+		return err
+	default:
+		return fmt.Errorf("%s is open to %s, and resetting its permissions so OpenSSH accepts it failed: %w; fix it with: %s",
+			path, strings.Join(others, ", "), err, fixCommand(path))
+	}
+}
+
+// PermIssue is one of windevvm's SSH files that other accounts could reach.
+type PermIssue struct {
+	Path   string
+	Others []string // who else had access
+	Err    error    // nil once the ACL was reset
+	Fix    string   // the command that resets it by hand
+}
+
+// CheckPermissions resets the ACL of the client key, known_hosts and the
+// generated config wherever another account had access, and reports each
+// file it found that way. Files that don't exist yet are skipped.
+func (d *Dir) CheckPermissions() []PermIssue {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var issues []PermIssue
+	for _, p := range []string{d.keyPath(), d.KnownHostsPath(), d.ConfigPath()} {
+		if _, err := os.Stat(p); err != nil {
+			continue
+		}
+		others, err := restrict(p)
+		if err != nil || len(others) > 0 {
+			issues = append(issues, PermIssue{Path: p, Others: others, Err: err, Fix: fixCommand(p)})
+		}
+	}
+	return issues
 }
 
 // NewKeyPair returns an ed25519 key as an OpenSSH private key PEM and an
@@ -145,10 +198,15 @@ func (d *Dir) Sync(hosts []Host) error {
 		fmt.Fprintf(&cfg, "  StrictHostKeyChecking yes\n")
 		fmt.Fprintf(&cfg, "  LogLevel ERROR\n")
 	}
-	if err := os.WriteFile(d.KnownHostsPath(), []byte(kh.String()), 0o600); err != nil {
-		return err
+	for _, f := range []struct{ path, data string }{{d.KnownHostsPath(), kh.String()}, {d.ConfigPath(), cfg.String()}} {
+		if err := os.WriteFile(f.path, []byte(f.data), 0o600); err != nil {
+			return err
+		}
+		if err := lockDown(f.path); err != nil {
+			return err
+		}
 	}
-	return os.WriteFile(d.ConfigPath(), []byte(cfg.String()), 0o600)
+	return nil
 }
 
 // Dial opens an SSH connection to a VM, verifying its exact host key.

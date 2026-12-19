@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -133,7 +134,9 @@ func cmdDoctor(args []string) error {
 		return err
 	}
 
-	// Host side.
+	// Host side. The SSH files come first, before anything else loads the
+	// key (which would quietly repair its ACL).
+	sshFiles(m.SSH, add)
 	if err := m.Daemon.Notify(ctx, rec.Name); err != nil {
 		add(false, "daemon", "%v", err)
 	} else {
@@ -233,6 +236,30 @@ func cmdDoctor(args []string) error {
 	}
 	fmt.Println("All checks passed.")
 	return nil
+}
+
+// sshFiles checks that only the user and SYSTEM can reach windevvm's SSH key,
+// known_hosts and config. OpenSSH, which git and VS Code use, refuses a key
+// that any other account can read. windevvm resets such an ACL itself, so a
+// failure here means it couldn't.
+func sshFiles(keys *sshkeys.Dir, add func(ok bool, name, format string, a ...any)) {
+	issues := keys.CheckPermissions()
+	if len(issues) == 0 {
+		add(true, "ssh files", "no other account can reach the SSH key, known_hosts or config")
+		return
+	}
+	for _, is := range issues {
+		name := "ssh " + filepath.Base(is.Path)
+		switch {
+		case is.Err == nil:
+			add(true, name, "was open to %s; reset to you and SYSTEM only", strings.Join(is.Others, ", "))
+		case len(is.Others) == 0:
+			add(false, name, "%v", is.Err)
+		default:
+			add(false, name, "open to %s, so OpenSSH (git, VS Code) refuses it, and resetting it failed: %v. Fix: %s",
+				strings.Join(is.Others, ", "), is.Err, is.Fix)
+		}
+	}
 }
 
 func firstExactHost(s secrets.Secret) string {
