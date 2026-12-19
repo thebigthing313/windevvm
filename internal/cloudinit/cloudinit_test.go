@@ -44,7 +44,7 @@ func TestBaseSeed(t *testing.T) {
 	if !strings.Contains(mise, `"node" = "lts"`) || !strings.Contains(mise, `"go" = "latest"`) {
 		t.Errorf("mise config:\n%s", mise)
 	}
-	for _, want := range []string{"#!/bin/bash", "npm install -g --no-fund --no-audit @anthropic-ai/claude-code", BuildOK, "touch /var/lib/wdvm-build-ok"} {
+	for _, want := range []string{"#!/bin/bash", "npm install -g --prefix /usr/local --no-fund --no-audit @anthropic-ai/claude-code", BuildOK, "touch /var/lib/wdvm-build-ok"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("provision script lacks %q", want)
 		}

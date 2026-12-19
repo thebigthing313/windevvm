@@ -352,3 +352,36 @@ func TestSaveCommandKeys(t *testing.T) {
 		t.Fatalf("after prepare = %v", got)
 	}
 }
+
+func TestNpmName(t *testing.T) {
+	for spec, want := range map[string]string{
+		"@anthropic-ai/claude-code": "@anthropic-ai/claude-code",
+		"@openai/codex@0.99.1":      "@openai/codex",
+		"typescript":                "typescript",
+		"typescript@5":              "typescript",
+	} {
+		if got, err := NpmName(spec); err != nil || got != want {
+			t.Errorf("NpmName(%q) = %q, %v; want %q", spec, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "../x", "a b", "@scope/", "x;rm -rf /", "git+https://x"} {
+		if _, err := NpmName(bad); err == nil {
+			t.Errorf("NpmName(%q) accepted", bad)
+		}
+	}
+}
+
+func TestRelocateScript(t *testing.T) {
+	s, err := RelocateScript([]string{"@anthropic-ai/claude-code", "@openai/codex@1.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"for pkg in @anthropic-ai/claude-code @openai/codex; do", `rm -f "$SHIMS/$cmd"`, "echo " + ScriptOK} {
+		if !strings.Contains(s, want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+	if _, err := RelocateScript([]string{"x; reboot"}); err == nil {
+		t.Error("accepted a bad package name")
+	}
+}

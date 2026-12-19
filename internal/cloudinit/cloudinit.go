@@ -116,9 +116,10 @@ mise install
 mise reshim
 {{- if .NpmGlobal}}
 
+# Into /usr/local, not mise's Node: there they would only run while that
+# Node version is active, and mise prunes it once nothing names it.
 say "installing npm packages: {{.NpmList}}"
-mise exec -- npm install -g --no-fund --no-audit {{.NpmArgs}}
-mise reshim
+mise exec -- npm install -g --prefix /usr/local --no-fund --no-audit {{.NpmArgs}}
 {{- end}}
 
 say "configuring the dev user"

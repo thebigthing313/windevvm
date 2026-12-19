@@ -17,6 +17,37 @@ import (
 // AgentStore is the folder holding an agent's imported settings.
 func (m *Manager) AgentStore(k agents.Kind) string { return filepath.Join(m.AgentsDir, k.Name) }
 
+// relocateNpm moves the image's global npm packages (the coding agents) out
+// of mise's Node on VMs from older images; see agents.RelocateScript. It
+// only warns on failure.
+func (m *Manager) relocateNpm(rec *Record) {
+	if len(m.Cfg.Image.NpmGlobal) == 0 {
+		return
+	}
+	script, err := agents.RelocateScript(m.Cfg.Image.NpmGlobal)
+	if err == nil {
+		var c *ssh.Client
+		if c, err = m.SSH.Dial(rec.IP, rec.HostKey, 10*time.Second); err == nil {
+			defer c.Close()
+			var out string
+			out, err = sshkeys.RunInput(c, "sudo bash -s", script)
+			for _, line := range strings.Split(out, "\n") {
+				if strings.HasPrefix(line, "moved ") {
+					m.say("%s", strings.TrimSpace(line))
+				}
+			}
+			if err == nil && !strings.Contains(out, agents.ScriptOK) {
+				err = fmt.Errorf("the script stopped early: %s", strings.TrimSpace(out))
+			} else if err != nil {
+				err = fmt.Errorf("%v %s", err, strings.TrimSpace(out))
+			}
+		}
+	}
+	if err != nil {
+		m.say("Warning: moving %s out of mise's Node failed: %v", strings.Join(m.Cfg.Image.NpmGlobal, ", "), err)
+	}
+}
+
 // setupAgents runs on every `up` after the network push: it copies imported
 // agent settings into the VM, marks Claude Code's onboarding as done, and
 // logs Codex in with the VM's OPENAI_API_KEY placeholder. None of this is
@@ -47,7 +78,7 @@ func (m *Manager) setupAgents(rec *Record) {
 		script, err := agents.CodexLoginScript(ph)
 		if err == nil {
 			var out string
-			// A login shell, so codex (a mise shim) is on PATH.
+			// A login shell, so codex is on PATH.
 			out, err = sshkeys.RunInput(c, "bash -l -s", script)
 			switch {
 			case err == nil && strings.Contains(out, agents.CodexNotFound):

@@ -74,7 +74,7 @@ var placeholderRE = regexp.MustCompile(`^wdvm_ph_[A-Za-z0-9_]+$`)
 // (`codex login --with-api-key` reads the key from stdin and saves it in
 // ~/.codex/auth.json). It does nothing if auth.json already holds this
 // placeholder, so it is quiet on every `up` after the first. Run it in a
-// login shell so codex (a mise shim) is on PATH.
+// login shell, so codex is on PATH.
 func CodexLoginScript(placeholder string) (string, error) {
 	if !placeholderRE.MatchString(placeholder) {
 		return "", fmt.Errorf("bad placeholder %q", placeholder)
@@ -88,6 +88,73 @@ if ! out=$(printf '%%s\n' '%[1]s' | codex login --with-api-key 2>&1); then
 fi
 echo %[3]s
 `, placeholder, CodexNotFound, ScriptOK), nil
+}
+
+// npmNameRE is an npm package name, optionally scoped.
+var npmNameRE = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$`)
+
+// NpmName returns the package name of an npm install spec such as
+// "@openai/codex@1.2.3", or an error if it isn't a plain registry package.
+func NpmName(spec string) (string, error) {
+	name := spec
+	if i := strings.LastIndex(spec, "@"); i > 0 {
+		name = spec[:i]
+	}
+	if !npmNameRE.MatchString(name) {
+		return "", fmt.Errorf("bad npm package %q", spec)
+	}
+	return name, nil
+}
+
+// RelocateScript, run as root, moves npm packages that older base images
+// installed globally into mise's Node (Claude Code, Codex) to
+// /usr/local/lib/node_modules, with their commands linked in /usr/local/bin.
+// Inside mise's Node they only ran while that exact Node version was active:
+// a project that pins another version got "claude is not provided by the
+// active node", and mise prunes the version once no config names it, which
+// would delete them. Each global package carries its own node_modules, so
+// moving the folder is enough. The old links and mise's shims for those
+// commands go too, because the shims come before /usr/local/bin on PATH. It
+// does nothing for packages already in /usr/local, as in new images.
+//
+// NODES, DEST, BIN and SHIMS are variables only so tests can point them
+// elsewhere.
+func RelocateScript(specs []string) (string, error) {
+	var names []string
+	for _, s := range specs {
+		n, err := NpmName(s)
+		if err != nil {
+			return "", err
+		}
+		names = append(names, n)
+	}
+	return `set -euo pipefail
+NODES=${NODES:-/opt/mise/installs/node} DEST=${DEST:-/usr/local/lib/node_modules}
+BIN=${BIN:-/usr/local/bin} SHIMS=${SHIMS:-/opt/mise/shims}
+for pkg in ` + strings.Join(names, " ") + `; do
+  [ -f "$DEST/$pkg/package.json" ] && continue
+  src=
+  # Real version folders only (aliases like 26 or lts are links), newest first.
+  for n in $(find "$NODES" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -rV); do
+    if [ -f "$n/lib/node_modules/$pkg/package.json" ]; then src=$n; break; fi
+  done
+  [ -n "$src" ] || continue
+  mkdir -p "$(dirname "$DEST/$pkg")"
+  mv "$src/lib/node_modules/$pkg" "$DEST/$pkg"
+  chown -R root:root "$DEST/$pkg"
+  jq -r 'if (.bin | type) == "string" then [(.name | split("/") | last), .bin] else (.bin // {} | to_entries[] | [.key, .value]) end | @tsv' "$DEST/$pkg/package.json" |
+  while IFS=$'	' read -r cmd rel; do
+    case "$cmd" in ''|*/*|.*) continue ;; esac
+    chmod +x "$DEST/$pkg/$rel"
+    ln -sfn "$DEST/$pkg/${rel#./}" "$BIN/$cmd"
+    # The old link now dangles; a shim would shadow the new link.
+    if [ -L "$src/bin/$cmd" ] && [ ! -e "$src/bin/$cmd" ]; then rm -f "$src/bin/$cmd"; fi
+    rm -f "$SHIMS/$cmd"
+    echo "moved $cmd out of Node $(basename "$src") to $BIN" >&2
+  done
+done
+echo ` + ScriptOK + `
+`, nil
 }
 
 // CheckToken checks a pasted agent credential: surrounding whitespace is

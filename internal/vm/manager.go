@@ -175,6 +175,7 @@ func (m *Manager) Up(ctx context.Context, project string) (*Record, error) {
 	if err := m.notify(ctx, rec.Name); err != nil {
 		return nil, err
 	}
+	m.relocateNpm(rec)
 	// After Configure, so the placeholders the agents use are in place.
 	m.setupAgents(rec)
 	// After Configure too: installing Docker goes through the proxy.
