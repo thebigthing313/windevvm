@@ -64,9 +64,11 @@ func IsRepo(ctx context.Context, dir string) bool {
 	if err != nil {
 		return false
 	}
-	a, _ := filepath.Abs(filepath.FromSlash(out))
-	b, _ := filepath.Abs(dir)
-	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	// Compare the folders, not the strings: dir may be an 8.3 short path
+	// (C:\Users\RUNNER~1\...) where git reports the long one.
+	a, errA := os.Stat(filepath.FromSlash(out))
+	b, errB := os.Stat(dir)
+	return errA == nil && errB == nil && os.SameFile(a, b)
 }
 
 // Head returns the current branch, or "" and the commit when detached.
