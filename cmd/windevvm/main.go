@@ -6,6 +6,9 @@ import (
 	"os"
 )
 
+// version is set at release build time with -ldflags "-X main.version=vX.Y.Z".
+var version = "dev"
+
 const usage = `windevvm: isolated dev VMs for Windows
 
 Usage:
@@ -46,6 +49,7 @@ Usage:
 
   windevvm ca init         create the local CA (if missing) and print its path
   windevvm dev-proxy       run the injecting proxy on this machine, for trying it out
+  windevvm version         print the windevvm version
 
 NAME defaults to the VM of the project containing the current folder.
 `
@@ -93,6 +97,9 @@ func main() {
 		err = cmdCA(args[1:])
 	case "dev-proxy":
 		err = cmdDevProxy(args[1:])
+	case "version", "--version", "-v":
+		fmt.Println("windevvm", version)
+		return
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return

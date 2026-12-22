@@ -1,0 +1,44 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o dist/windevvm.exe ./cmd/windevvm
+          cd dist
+          7z a "windevvm-${GITHUB_REF_NAME}-windows-amd64.zip" windevvm.exe ../README.md
+          sha256sum windevvm.exe "windevvm-${GITHUB_REF_NAME}-windows-amd64.zip" > SHA256SUMS.txt
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --generate-notes \
+            dist/windevvm.exe \
+            "dist/windevvm-${GITHUB_REF_NAME}-windows-amd64.zip" \
+            dist/SHA256SUMS.txt

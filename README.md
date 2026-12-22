@@ -14,10 +14,23 @@ windevvm gives each dev project its own isolated Hyper-V Linux VM on Windows 11 
 
 VMs have no route to the internet and no DNS. Their only way out is the proxy the windevvm daemon runs for each VM on the host, which enforces the network policy and injects secrets.
 
+## Install
+
+Download `windevvm.exe` from the [latest release](https://github.com/thebigthing313/windevvm/releases/latest), put it in a folder on your `PATH` (for example `%LOCALAPPDATA%\Programs\windevvm`), and check it with `windevvm version`. The exe is self-contained. The machine needs Windows 11 Pro (or Enterprise/Education) with Hyper-V enabled, plus Git and the Windows OpenSSH client. Then run the first-time setup below.
+
 ## Build
 
 ```powershell
 go build -o bin\windevvm.exe .\cmd\windevvm
+```
+
+## Releasing
+
+Push a version tag; the `release` GitHub Actions workflow tests, builds `windevvm.exe` for windows/amd64 with the version stamped in, and attaches it (plus a zip and `SHA256SUMS.txt`) to a GitHub release:
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
 ## First-time setup
